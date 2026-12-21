@@ -74,6 +74,25 @@ export const pushCampaignsApi = {
   resultsCsv: (id) => api.get(C(id, '/results.csv'), { responseType: 'blob' }).then((r) => r.data),
 };
 
+// feat/email-campaigns: admin e-mail campaigns (server: routes/adminEmail.routes.js; permission email.send)
+const EC = (id, rest = "") => `/admin/email/campaigns/${encodeURIComponent(id)}${rest}`;
+export const emailCampaignsApi = {
+  status: () => api.get("/admin/email/status").then((r) => r.data),
+  list: () => api.get("/admin/email/campaigns").then((r) => r.data),
+  // audience: { mode: "filters", filters } | { mode: "people", userIds } | { mode: "emails", emails }; kind: news | important
+  count: (audience, kind = "news") => api.post("/admin/email/audience/count", { audience, kind }).then((r) => r.data),
+  people: (q, role) => api.get("/admin/email/people", { params: { q, ...(role ? { role } : {}) } }).then((r) => r.data),
+  groups: () => api.get("/admin/email/groups").then((r) => r.data),
+  preview: (content) => api.post("/admin/email/campaigns/preview", content).then((r) => r.data),
+  create: (body) => api.post("/admin/email/campaigns", body).then((r) => r.data),
+  get: (id) => api.get(EC(id)).then((r) => r.data),
+  update: (id, body) => api.put(EC(id), body).then((r) => r.data),
+  remove: (id) => api.delete(EC(id)).then((r) => r.data),
+  test: (id) => api.post(EC(id, "/test")).then((r) => r.data),
+  action: (id, action, body = {}) => api.post(EC(id, `/${action}`), body).then((r) => r.data), // send, pause, resume, cancel
+  results: (id) => api.get(EC(id, "/results")).then((r) => r.data),
+};
+
 export const crewApi = {
   // Inbox — pending posts + applications
   inbox: () => api.get('/admin/crew/inbox').then((r) => r.data),

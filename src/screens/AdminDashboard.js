@@ -70,6 +70,7 @@ import DropsSchedule from "./DropsSchedule";
 import RewardsAdmin from "./RewardsAdmin";
 import TestPush from "./TestPush";
 import PushCampaigns from "./PushCampaigns";
+import EmailCampaigns from "./EmailCampaigns"; // feat/email-campaigns
 import useFlagsMe from "../portal/useFlagsMe";
 import { API_ORIGIN } from "../config/api";
 import { AdminAccessContext, useAdminAccess, PAGE_PERMISSIONS } from "../portal/adminAccess";
@@ -582,6 +583,7 @@ export default function AdminDashboard() {
       case "engagement_drops": return <DropsSchedule />;
       case "engagement_rewards": return <RewardsAdmin />;
       case "engagement_test_push": return <TestPush />;
+      case "email_campaigns": return <EmailCampaigns />;
       case "push_campaigns": return pushCampaignsMenu ? <PushCampaigns /> : <div className="tdcp-card tdcp-empty">this page is not available.</div>;
 
       default:
