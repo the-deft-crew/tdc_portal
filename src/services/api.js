@@ -91,6 +91,8 @@ export const emailCampaignsApi = {
   test: (id) => api.post(EC(id, "/test")).then((r) => r.data),
   action: (id, action, body = {}) => api.post(EC(id, `/${action}`), body).then((r) => r.data), // send, pause, resume, cancel
   results: (id) => api.get(EC(id, "/results")).then((r) => r.data),
+  // feat/email-campaigns-redesign: the list, read only, 50 a page: { page, limit, status, q } → { items, page, limit, total, pages }
+  recipients: (id, params = {}) => api.get(EC(id, "/recipients"), { params }).then((r) => r.data),
 };
 
 export const crewApi = {

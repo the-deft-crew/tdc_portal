@@ -1,21 +1,109 @@
-/* EmailCampaigns.css: admin e-mail campaigns (src/screens/EmailCampaigns.js). Scoped under .tdcp, the portal's own
-   tokens only (src/portal/portal.css), no new colours. Reuses PushUi.css (chips, steps, count box). Works from 375px up. */
+/* EmailCampaigns.css: admin e-mail campaigns (src/screens/EmailCampaigns.js, src/screens/emailCampaigns/*).
+   feat/email-campaigns-redesign. Scoped under .tdcp, the portal's own tokens only (src/portal/portal.css), no new
+   colours or fonts. Reuses PushUi.css (chips, count box, summary) and UniversitiesUi.css (row menu, pager).
+   Laptop and tablet: two columns from 1100px, one below; the sticky bar wraps on narrow screens. */
+.tdcp .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.tdcp .emc-nowrap { white-space: nowrap; }
+.tdcp .emc-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.tdcp .emc-pad { padding: 12px 16px; }
 
-/* the editor: form left, sticky e-mail preview right (wider than the phone); one column under 1100px */
-.tdcp .ec-layout { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 20px; align-items: start; }
-.tdcp .ec-side { position: sticky; top: 16px; min-width: 0; }
+/* ── list ── */
+.tdcp .emc-listbar { display: flex; flex-direction: column; gap: 12px; }
+.tdcp .emc-filter { flex: 0 0 200px; min-width: 160px; }
+.tdcp .emc-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 340px; }
+@media (max-width: 1100px) { .tdcp .emc-name .k-hint { white-space: normal; } }
+.tdcp .emc-name-date .emc-date { flex-direction: row; gap: 6px; }
+.tdcp .emc-name .k-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tdcp .emc-date { display: flex; flex-direction: column; gap: 1px; }
+
+/* ── editor: stepper ── */
+.tdcp .emc-editor { display: flex; flex-direction: column; gap: 16px; width: 100%; min-width: 0; box-sizing: border-box; }
+.tdcp .emc-editor > * { width: 100%; box-sizing: border-box; }
+.tdcp .emc-stepper { list-style: none; margin: 0; padding: 6px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 22px; }
+.tdcp .emc-stepper button { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 6px 14px; border: 0; border-radius: 16px; background: transparent; font-family: var(--body); font-size: 14.5px; font-weight: 600; color: var(--muted); cursor: pointer; text-align: left; }
+.tdcp .emc-stepper button:hover { background: var(--sand); }
+.tdcp .emc-stepper button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tdcp .emc-stepper-n { flex: none; width: 30px; height: 30px; border-radius: 15px; display: inline-flex; align-items: center; justify-content: center; background: var(--sand); color: var(--ink); font-family: var(--heading); font-weight: 800; font-size: 14px; }
+.tdcp .emc-stepper li.done .emc-stepper-n { background: var(--success-bg); }
+.tdcp .emc-stepper li.on button { background: var(--ink); color: var(--card); }
+.tdcp .emc-stepper li.on .emc-stepper-n { background: var(--yellow); color: var(--ink); }
+.tdcp .emc-stepper-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── editor: two columns ── */
+.tdcp .emc-layout { display: grid; grid-template-columns: minmax(0, 1fr) 460px; gap: 20px; align-items: start; }
+.tdcp .emc-side { position: sticky; top: 16px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 @media (max-width: 1100px) {
-  .tdcp .ec-layout { grid-template-columns: minmax(0, 1fr); }
-  .tdcp .ec-side { position: static; }
+  .tdcp .emc-layout { grid-template-columns: minmax(0, 1fr); }
+  .tdcp .emc-side { position: static; }
 }
-.tdcp .ec-inbox { padding: 12px 16px; border-bottom: 1px solid var(--line); }
-.tdcp .ec-from { font-size: 12px; font-weight: 700; color: var(--muted); }
-.tdcp .ec-subj { font-weight: 700; margin-top: 2px; overflow-wrap: anywhere; }
-.tdcp .ec-pre { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tdcp .ec-frame { display: block; width: 100%; height: 560px; border: 0; background: var(--paper, #FAF8F3); }
 
-/* people found by the search: a name, what they are, "add" */
-.tdcp .ec-found { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; max-height: 280px; overflow: auto; }
-.tdcp .ec-found li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); }
-.tdcp .ec-found li:first-child { border-top: 0; }
-.tdcp .ec-found li > span { min-width: 0; overflow-wrap: anywhere; }
+/* ── choice cards (type, who gets it) ── */
+.tdcp .emc-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 10px; }
+.tdcp .emc-choices.two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.tdcp .emc-choice { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1.5px solid var(--line); border-radius: 18px; background: var(--card); cursor: pointer; min-height: 84px; }
+.tdcp .emc-choice:hover { background: var(--paper); }
+.tdcp .emc-choice.on { border-color: var(--ink); background: var(--paper); box-shadow: 0 0 0 1px var(--ink) inset; }
+.tdcp .emc-choice.off { cursor: not-allowed; }
+.tdcp .emc-choice.locked { background: var(--sand); }
+.tdcp .emc-choice.off:not(.on) { opacity: .7; }
+.tdcp .emc-choice input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.tdcp .emc-choice:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tdcp .emc-choice-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-right: 22px; }
+.tdcp .emc-choice-txt b { font-size: 14.5px; }
+.tdcp .emc-choice-tick { position: absolute; top: 10px; right: 10px; line-height: 0; }
+.tdcp .emc-panel { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 18px; background: var(--paper); border: 1px solid var(--line); }
+.tdcp .emc-more { display: flex; flex-direction: column; gap: 12px; }
+
+/* ── the important notice: one red-bordered section ── */
+.tdcp .emc-notice { border: 2px solid var(--danger); border-radius: 18px; background: var(--danger-bg); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.tdcp .emc-notice-head { display: flex; gap: 12px; align-items: center; }
+.tdcp .emc-notice-head h3 { margin: 0; font-size: 17px; color: var(--danger); }
+.tdcp .emc-notice-head p { margin: 2px 0 0; font-size: 13.5px; color: var(--ink); }
+.tdcp .emc-notice-rules { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.5; }
+.tdcp .emc-notice-rules li:first-child { font-weight: 700; color: var(--danger); }
+.tdcp .emc-notice .k-textarea, .tdcp .emc-notice textarea { background: var(--card); }
+
+/* ── yellow notice box (pasted addresses that aren't accounts) ── */
+.tdcp .emc-notebox { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--yellow); }
+.tdcp .emc-notebox-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tdcp .emc-notebox-need { font-weight: 700; }
+
+/* ── people found by the search ── */
+.tdcp .emc-found { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; max-height: 280px; overflow: auto; background: var(--card); }
+.tdcp .emc-found li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.tdcp .emc-found li:first-child { border-top: 0; }
+.tdcp .emc-found li > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* ── preview (desktop / phone) ── */
+.tdcp .emc-inbox { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.tdcp .emc-from { font-size: 12px; font-weight: 700; color: var(--muted); }
+.tdcp .emc-subj { font-weight: 700; margin-top: 2px; overflow-wrap: anywhere; }
+.tdcp .emc-pre { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tdcp .emc-frame-wrap { background: var(--sand); padding: 12px; display: flex; justify-content: center; }
+.tdcp .emc-frame { display: block; width: 100%; height: 560px; border: 0; background: var(--paper); border-radius: 10px; }
+.tdcp .emc-frame-wrap.phone .emc-frame { width: 360px; max-width: 100%; height: 620px; border: 8px solid var(--ink); border-radius: 28px; }
+.tdcp .emc-preview-foot { padding: 12px 16px 16px; border-top: 1px solid var(--line); }
+.tdcp .emc-test { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+/* ── review & send ── */
+.tdcp .emc-when-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; max-width: 460px; }
+.tdcp .emc-missing { margin: 6px 0 0; padding-left: 20px; }
+.tdcp .emc-danger { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 18px; }
+
+/* ── sticky step bar (like the Universities bulk bar) ── */
+.tdcp .emc-bar { position: sticky; bottom: 12px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: var(--ink); color: var(--card); border-radius: 22px; padding: 10px 12px; box-shadow: 0 10px 28px rgba(17, 17, 17, .22); }
+.tdcp .emc-bar-l, .tdcp .emc-bar-r { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tdcp .emc-bar-l { min-width: 90px; }
+.tdcp .emc-bar-mid { display: flex; flex-direction: column; min-width: 0; flex: 1 1 180px; font-size: 13px; }
+.tdcp .emc-bar-mid b { font-size: 14px; }
+.tdcp .emc-bar-mid span { opacity: .8; }
+@media (max-width: 720px) {
+  .tdcp .emc-bar { bottom: 8px; }
+  .tdcp .emc-bar-mid { order: -1; flex-basis: 100%; }
+  .tdcp .emc-stepper-l { font-size: 13px; }
+}
+
+/* ── results ── */
+.tdcp .emc-results-grid { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .tdcp .emc-results-grid { grid-template-columns: minmax(0, 1fr); } }
+.tdcp .emc-addr { overflow-wrap: anywhere; }
