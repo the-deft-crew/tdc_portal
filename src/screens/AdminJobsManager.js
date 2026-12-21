@@ -73,6 +73,7 @@ const AdminJobsManager = ({ userRole, userName }) => {
     department: "",
     category: "Technology",
     citySlug: "",
+    area: "",
     location: "",
     locationType: "On-site",
     type: "Full-time",
@@ -366,6 +367,7 @@ const AdminJobsManager = ({ userRole, userName }) => {
       department: "",
       category: "Technology",
       citySlug: "",
+      area: "",
       location: "",
       locationType: "On-site",
       type: "Full-time",
@@ -409,6 +411,7 @@ const AdminJobsManager = ({ userRole, userName }) => {
       department: job.department || "",
       category: job.category || "Technology",
       citySlug: savedCity || (job.locationType === "Remote" ? "" : "other"),
+      area: job.area || "",
       location: job.location || "",
       locationType: job.locationType || "On-site",
       type: job.type || "Full-time",
@@ -934,6 +937,14 @@ const AdminJobsManager = ({ userRole, userName }) => {
                   <Input id="jm-loc" type="text" required={formData.citySlug === "other"} value={formData.location}
                     onChange={(e) => set({ location: e.target.value })} placeholder={formData.citySlug === "other" ? "e.g., Chiniot, Pakistan" : "e.g., Gulshan-e-Iqbal, Karachi"} />
                 </Field>
+                {/* feat/jobs-near-me: the area / branch inside the city, for "near me" (the server finds its point; without
+                    one the city centre is used, shown to students as "~in <city>") */}
+                {formData.locationType !== "Remote" && formData.citySlug && formData.citySlug !== "other" && (
+                  <Field label="Area / branch" hint="Optional. Where in the city the job is, e.g. DHA Phase 6 or your Saddar branch. Students nearby see how far it is." htmlFor="jm-area">
+                    <Input id="jm-area" type="text" maxLength={120} value={formData.area}
+                      onChange={(e) => set({ area: e.target.value })} placeholder="e.g., DHA Phase 6" />
+                  </Field>
+                )}
                 <Field label="Job Type *" htmlFor="jm-type">
                   <Select id="jm-type" value={formData.type} onChange={(e) => set({ type: e.target.value })}>
                     <option value="Full-time">Full-time</option>
