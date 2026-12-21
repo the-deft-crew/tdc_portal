@@ -27,6 +27,8 @@ export const analyticsApi = {
   employerResults: (range) => unwrap(api.get("/analytics/employers/me", { params: range })),
   // P3d: resume templates, applications with "my tdc resume", interviews, hires, public pages (analytics.view)
   resumeMetrics: () => unwrap(api.get("/analytics/admin/resume-metrics")),
+  // feat/coach-guide: the resume coach page (counts only). q: { from, to, university, role }
+  coachAnalytics: (q) => unwrap(api.get("/analytics/admin/coach", { params: q })),
 };
 
 const day = (d) => new Date(d.getTime() + 5 * 3600e3).toISOString().slice(0, 10); // Karachi date

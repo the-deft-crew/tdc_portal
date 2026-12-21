@@ -77,6 +77,7 @@ import NoAccess from "../portal/NoAccess";
 import AdminTeam from "./AdminTeam";
 import AdminSuspensions from "./AdminSuspensions"; // feat/account-suspension
 import AdminResumeMetrics from "./AdminResumeMetrics"; // P3d
+import AdminCoachAnalytics from "./AdminCoachAnalytics"; // feat/coach-guide
 // pilot pages show only once their pilot is set up on the server: Surprise Boxes, First Hire Free, hire disputes
 const FHF_PAGES = ["free_hire_trials"]; // company verifications: every employer (on.company)
 const adminMenuFor = (on) => ADMIN_MENU.map((s) => ({ ...s, items: s.items.filter((i) => (i[0] !== "surplus_ops" || on.surplus) && (!FHF_PAGES.includes(i[0]) || on.fhf) && (i[0] !== "hire_disputes" || on.disputes) && (i[0] !== "ratings_reports" || on.ratings) && (i[0] !== "features" || on.features) && (i[0] !== "loyalty_programs" || on.loyaltyPrograms) && (i[0] !== "hiring_overview" || on.hiring) && (i[0] !== "hiring_plans" || on.plans) && (i[0] !== "company_verifications" || on.company) && (i[0] !== "universities" || on.universities) && (i[0] !== "admissions" || on.admissions) && (i[0] !== "store_connections" || on.storeConnections) && (i[0] !== "push_campaigns" || on.pushCampaigns) && (!["organizer_applications", "event_reviews", "event_disputes", "event_refunds"].includes(i[0]) || on.eventCreator)) })).filter((s) => s.items.length > 0);
@@ -518,6 +519,7 @@ export default function AdminDashboard() {
           ...(canSeeAnalytics ? [
             { id: "app_growth", label: "app growth", icon: "chart", content: <AdminAppGrowth /> },
             { id: "resume_metrics", label: "resume metrics", icon: "file", content: <AdminResumeMetrics /> },
+            { id: "resume_coach", label: "resume coach", icon: "chat", content: <AdminCoachAnalytics /> },
             { id: "public_chat", label: "public chatbot", icon: "chat", content: <AdminPublicChat /> },
           ] : []),
           ...(canSeeAudit ? [{ id: "admin_actions", label: "admin actions", icon: "receipt", content: <AdminActions /> }] : []),
