@@ -17,7 +17,8 @@
 //   results  sent / failed / skipped / still queued, % done, why it waits (the daily limit, the codes' reserve)
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emailCampaignsApi } from "../services/api";
-import { Button, Card, DateInput, EmptyState, Facts, Field, Input, PageHeader, Pill, SearchInput, Select, StatCard, Table, Tabs, Textarea, toast, confirmDialog } from "../portal/kit";
+import { Button, Card, Checkbox, DateInput, EmptyState, Facts, Field, Input, PageHeader, Pill, SearchInput, Select, StatCard, Table, Tabs, Textarea, TypeToConfirm, toast, confirmDialog } from "../portal/kit";
+import { useAdminCan } from "../portal/adminAccess";
 import UniversitySearch from "./UniversitySearch";
 import { SkeletonRows, StepCard, fmt, pct } from "./pushUi";
 import "./styles/EmailCampaigns.css";
@@ -33,7 +34,10 @@ const QUICK_CITIES = ["Karachi", "Lahore", "Islamabad", "Rawalpindi", "Faisalaba
 const LIMITS = { subject: 120, preheader: 140, heading: 120, body: 6000 };
 const PLACEHOLDERS = ["first_name", "university", "city"];
 const MAX_LIST = 2000;
-const EMPTY = { name: "", kind: "news", audience: { mode: "filters", filters: {}, userIds: [], emails: [] }, subject: "", preheader: "", heading: "", body: "", button: { label: "", url: "" }, imageUrl: "", replyTo: "" };
+const EMPTY = { name: "", kind: "news", audience: { mode: "filters", filters: {}, userIds: [], emails: [] }, subject: "", preheader: "", heading: "", body: "", button: { label: "", url: "" }, imageUrl: "", replyTo: "", noticeReason: "", consentConfirmed: false };
+// fix/email-campaign-safety: an important notice (email.notice) needs a reason and this typed confirm (the server's words)
+export const NOTICE_CONFIRM = "send to unsubscribed";
+export const NOTICE_MIN = 15;
 const errText = (e) => e?.response?.data?.message || (e?.response ? "the server said no. try again in a moment." : "couldn't reach the server. check your connection and try again.");
 const KARACHI = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Karachi", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 const karachiNow = () => KARACHI.format(new Date()).replace(" ", "T");
@@ -244,6 +248,9 @@ function Editor({ campaign, groups, status: mailStatus, onSaved, onBack, onResul
   const [busy, setBusy] = useState("");
   const [when, setWhen] = useState(campaign?.scheduleAtKarachi ? campaign.scheduleAtKarachi.replace(" ", "T") : "");
   const focused = useRef("body");
+  const can = useAdminCan();
+  const canNotice = can("email.notice");
+  const [confirming, setConfirming] = useState(null); // { scheduleAt } while the typed confirm is open
   const id = campaign?._id;
   const status = campaign?.status || "draft";
   const editable = status === "draft" || status === "scheduled";
@@ -283,7 +290,7 @@ function Editor({ campaign, groups, status: mailStatus, onSaved, onBack, onResul
     const field = ["subject", "heading", "preheader"].includes(focused.current) ? focused.current : "body";
     set({ [field]: `${form[field]}${form[field] && !/\s$/.test(form[field]) ? " " : ""}{${key}}` });
   };
-  const body = () => ({ name: form.name, kind: form.kind, audience, subject: form.subject, preheader: form.preheader, heading: form.heading, body: form.body, button: form.button, imageUrl: form.imageUrl, replyTo: form.replyTo });
+  const body = () => ({ name: form.name, kind: form.kind, audience, subject: form.subject, preheader: form.preheader, heading: form.heading, body: form.body, button: form.button, imageUrl: form.imageUrl, replyTo: form.replyTo, noticeReason: form.noticeReason || "", consentConfirmed: !!form.consentConfirmed });
   const run = async (what, fn, done) => {
     setBusy(what);
     try { const r = await fn(); if (done) toast(done); onSaved(r && r._id ? r : null); return r; } catch (e) { toast(errText(e), "bad"); return null; } finally { setBusy(""); }
@@ -296,10 +303,19 @@ function Editor({ campaign, groups, status: mailStatus, onSaved, onBack, onResul
     { title: "send this e-mail now?", confirmLabel: "yes, send now", danger: false }, () => act("send", { scheduleAt: null }, "sending"));
   const cancel = () => ask("it stops here and can't be started again. people who already got it keep it.",
     { title: "cancel this campaign?", confirmLabel: "yes, cancel it", cancelLabel: "keep it" }, () => act("cancel", {}, "cancelled"));
-  const dirty = !!id && JSON.stringify(body()) !== JSON.stringify({ name: campaign.name, kind: campaign.kind, audience: campaign.audience?.mode === "people" ? { mode: "people", userIds: campaign.audience.userIds } : campaign.audience?.mode === "emails" ? { mode: "emails", emails: campaign.audience.emails } : { mode: "filters", filters: campaign.audience?.filters || {} }, subject: campaign.subject, preheader: campaign.preheader, heading: campaign.heading, body: campaign.body, button: campaign.button, imageUrl: campaign.imageUrl, replyTo: campaign.replyTo });
+  const dirty = !!id && JSON.stringify(body()) !== JSON.stringify({ name: campaign.name, kind: campaign.kind, audience: campaign.audience?.mode === "people" ? { mode: "people", userIds: campaign.audience.userIds } : campaign.audience?.mode === "emails" ? { mode: "emails", emails: campaign.audience.emails } : { mode: "filters", filters: campaign.audience?.filters || {} }, subject: campaign.subject, preheader: campaign.preheader, heading: campaign.heading, body: campaign.body, button: campaign.button, imageUrl: campaign.imageUrl, replyTo: campaign.replyTo, noticeReason: campaign.noticeReason || "", consentConfirmed: !!campaign.consentConfirmed });
 
   const done1 = !!form.name.trim() && sendable != null && sendable > 0;
   const done2 = !!form.subject.trim() && !!form.heading.trim() && !!form.body.trim() && !preview?.problem;
+  const important = form.kind === "important";
+  const reasonShort = important && String(form.noticeReason || "").trim().length < NOTICE_MIN;
+  const nonAccounts = mode === "emails" && count && !count.loading && !count.error ? count.nonAccounts || 0 : 0;
+  const consentMissing = !important && nonAccounts > 0 && !form.consentConfirmed;
+  // why send is off (shown under the buttons); null = it can go
+  const blocked = important && !canNotice ? "only a super admin (or an admin given \"important notices\") can send an important account notice."
+    : reasonShort ? `say why this notice is needed (at least ${NOTICE_MIN} characters).`
+    : consentMissing ? `${fmt(nonAccounts)} of these addresses ${nonAccounts === 1 ? "isn't a tdc account" : "aren't tdc accounts"}: tick "these people agreed to get e-mails from tdc", or remove them.` : null;
+  const startSend = (scheduleAt) => (important ? setConfirming({ scheduleAt }) : scheduleAt ? act("send", { scheduleAt }, "scheduled") : sendNow());
   const done3 = !!id && status !== "draft";
   const who = mode === "people" ? `${fmt(people.length)} picked ${people.length === 1 ? "person" : "people"}` : mode === "emails" ? `${fmt(emails.length)} pasted addresses`
     : `${(form.audience.filters?.userTypes || ["student"]).map((t) => USER_TYPES.find((x) => x[0] === t)?.[1] || t).join(" + ")}${form.audience.filters?.cities?.length ? ` in ${form.audience.filters.cities.join(", ")}` : ""}`;
@@ -318,9 +334,17 @@ function Editor({ campaign, groups, status: mailStatus, onSaved, onBack, onResul
             <Field label="kind" htmlFor="ec-kind" hint={form.kind === "news" ? "has an unsubscribe link; people who unsubscribed are left out" : "for account, policy or safety notices only: reaches people who unsubscribed from news"}>
               <Select id="ec-kind" value={form.kind} disabled={!editable} onChange={(e) => set({ kind: e.target.value })}>
                 <option value="news">news & offers</option>
-                <option value="important">important account notice</option>
+                <option value="important" disabled={!canNotice && !important}>important account notice{canNotice ? "" : " (super admins)"}</option>
               </Select>
             </Field>
+            {important && (
+              <>
+                <div className="k-note bad" role="note" data-testid="notice-warning">only for account, security or policy notices, never offers. it reaches people who unsubscribed.</div>
+                <Field label={`why this notice is needed · ${String(form.noticeReason || "").trim().length} / at least ${NOTICE_MIN}`} htmlFor="ec-reason" hint="kept with the campaign and in the admin log" error={editable && reasonShort && form.noticeReason ? `at least ${NOTICE_MIN} characters` : null}>
+                  <Textarea id="ec-reason" rows={2} maxLength={500} value={form.noticeReason || ""} disabled={!editable} invalid={editable && reasonShort && !!form.noticeReason} onChange={(e) => set({ noticeReason: e.target.value })} placeholder="e.g. our privacy policy changes on 1 January" />
+                </Field>
+              </>
+            )}
             <Tabs label="send to" value={mode} onChange={(m) => editable && set({ audience: { ...form.audience, mode: m } })}
               tabs={[{ id: "filters", label: "filters" }, { id: "people", label: `pick people${people.length ? ` (${people.length})` : ""}` }, { id: "emails", label: `paste e-mails${emails.length ? ` (${emails.length})` : ""}` }]} />
             {mode === "filters" && <Filters filters={form.audience.filters || {}} groups={groups} disabled={!editable} onChange={(f) => set({ audience: { ...form.audience, filters: f } })} />}
@@ -329,6 +353,13 @@ function Editor({ campaign, groups, status: mailStatus, onSaved, onBack, onResul
               <Field label="e-mail addresses" htmlFor="ec-emails" hint={`one per line, or separated by commas. up to ${fmt(MAX_LIST)}. people with a tdc account get their name filled in.`} error={badEmails.length ? `not an e-mail address: ${badEmails.slice(0, 3).join(", ")}` : emails.length > MAX_LIST ? `at most ${fmt(MAX_LIST)}` : null}>
                 <Textarea id="ec-emails" rows={6} value={pasted} disabled={!editable} invalid={badEmails.length > 0} onChange={(e) => setPasted(e.target.value)} placeholder={"ali@example.com\nsara@example.com"} />
               </Field>
+            )}
+            {mode === "emails" && nonAccounts > 0 && (
+              <div data-testid="non-accounts">
+                <p className="k-hint" style={{ margin: "0 0 6px" }}>{fmt(nonAccounts)} of these addresses {nonAccounts === 1 ? "isn't a tdc account" : "aren't tdc accounts"}.</p>
+                {!important && <Checkbox label="these people agreed to get e-mails from tdc" checked={!!form.consentConfirmed} disabled={!editable} onChange={(e) => set({ consentConfirmed: e.target.checked })} />}
+                {consentMissing && <div className="k-note bad" role="note">news and offers can't go to people who aren't tdc accounts unless they agreed to get e-mails from tdc. tick the box, or remove those addresses.</div>}
+              </div>
             )}
             <LiveCount count={count} kind={form.kind} />
           </StepCard>
@@ -373,13 +404,13 @@ function Editor({ campaign, groups, status: mailStatus, onSaved, onBack, onResul
             <div className="pc-actions">
               {editable && <Button loading={busy === "save"} onClick={save}>{id ? "save changes" : "save draft"}</Button>}
               {id && <Button variant="secondary" icon="mail" loading={busy === "test"} disabled={dirty} onClick={() => run("test", () => emailCampaignsApi.test(id).then((r) => { toast(r.sent ? `test sent to ${r.to}` : "the test wasn't sent", r.sent ? "ok" : "bad"); return null; }))}>send test to me</Button>}
-              {id && status === "draft" && <Button loading={busy === "send"} disabled={dirty || !done1 || !done2} onClick={sendNow}>send now</Button>}
+              {id && status === "draft" && <Button loading={busy === "send"} disabled={dirty || !done1 || !done2 || !!blocked} onClick={() => startSend(null)}>send now</Button>}
               {id && status === "draft" && (
                 <>
                   <Field label="or schedule (Karachi time)" htmlFor="ec-when" style={{ marginBottom: 0 }}>
                     <DateInput id="ec-when" withTime min={karachiNow()} value={when} onChange={(e) => setWhen(e.target.value)} />
                   </Field>
-                  <Button variant="secondary" disabled={!when || dirty || !done1 || !done2} loading={busy === "schedule"} onClick={() => act("send", { scheduleAt: when }, "scheduled")}>schedule</Button>
+                  <Button variant="secondary" disabled={!when || dirty || !done1 || !done2 || !!blocked} loading={busy === "schedule"} onClick={() => startSend(when)}>schedule</Button>
                 </>
               )}
               {id && status === "draft" && <Button variant="danger" loading={busy === "delete"} onClick={() => run("delete", async () => { await emailCampaignsApi.remove(id); onBack(); return null; }, "deleted")}>delete draft</Button>}
@@ -389,6 +420,12 @@ function Editor({ campaign, groups, status: mailStatus, onSaved, onBack, onResul
             </div>
             {!id && <p className="k-hint" style={{ margin: 0 }}>save the draft first: then send a test to yourself and send it.</p>}
             {dirty && <p className="k-hint" style={{ margin: 0 }}>save your changes first.</p>}
+            {id && status === "draft" && !dirty && blocked && <p className="k-error" role="status" style={{ margin: 0 }} data-testid="send-blocked">{blocked}</p>}
+            <TypeToConfirm open={!!confirming} onClose={() => setConfirming(null)} title="send an important account notice?" expected={NOTICE_CONFIRM} confirmLabel={confirming?.scheduleAt ? "schedule it" : "send it"}
+              loading={busy === "send"} sub={`it goes to about ${fmt(sendable)} ${sendable === 1 ? "person" : "people"}, including people who unsubscribed from news and offers.`}
+              onConfirm={async () => { const at = confirming?.scheduleAt || null; await act("send", { scheduleAt: at, confirm: NOTICE_CONFIRM }, at ? "scheduled" : "sending"); setConfirming(null); }}>
+              <p style={{ margin: "0 0 8px" }}>reason: {form.noticeReason}</p>
+            </TypeToConfirm>
             {campaign?.waitLabel && <div className="k-note warn" role="note">{campaign.waitLabel}</div>}
             {id && status !== "draft" && <Facts rows={[["on the list", fmt(campaign.counts?.recipients)], ["sent so far", fmt(campaign.counts?.sent)], ["failed", fmt(campaign.counts?.failed)]]} />}
           </StepCard>
