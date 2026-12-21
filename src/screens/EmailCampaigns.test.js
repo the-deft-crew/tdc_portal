@@ -6,6 +6,7 @@ import { render, screen, fireEvent, waitFor, within } from "@testing-library/rea
 import EmailCampaigns, { parseEmails, looksLikeEmail } from "./EmailCampaigns";
 import { emailCampaignsApi } from "../services/api";
 import { toast, confirmDialog } from "../portal/kit";
+import { AdminAccessContext } from "../portal/adminAccess";
 
 jest.mock("../services/api", () => ({
   __esModule: true,
@@ -185,4 +186,70 @@ test("a server refusal is shown in its own words", async () => {
   fireEvent.change(screen.getByLabelText("campaign name"), { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "save draft" }));
   await waitFor(() => expect(toast).toHaveBeenCalledWith("The button link must be a full https:// address.", "bad"));
+});
+
+// ── fix/email-campaign-safety ──
+const access = (permissions) => ({ loaded: true, level: "member", permissions, can: (p) => permissions.includes(p) });
+const openAs = async (permissions, c) => {
+  emailCampaignsApi.list.mockResolvedValue({ items: c ? [c] : [] });
+  if (c) emailCampaignsApi.get.mockResolvedValue(c);
+  render(<AdminAccessContext.Provider value={access(permissions)}><EmailCampaigns /></AdminAccessContext.Provider>);
+  if (c) { fireEvent.click(await screen.findByText(c.name)); await screen.findByRole("heading", { name: c.name }); }
+  else fireEvent.click(await screen.findByRole("button", { name: "new campaign" }));
+};
+
+test("important notice: not offered without email.notice", async () => {
+  await openAs(["email.send"]);
+  const opt = within(screen.getByLabelText("kind")).getByRole("option", { name: /important account notice \(super admins\)/ });
+  expect(opt).toBeDisabled();
+});
+
+test("important notice: the red note, the reason (at least 15), saved with the campaign", async () => {
+  emailCampaignsApi.create.mockResolvedValue(camp({ kind: "important" }));
+  emailCampaignsApi.get.mockResolvedValue(camp({ kind: "important" }));
+  await openAs(["email.send", "email.notice"]);
+  fireEvent.change(screen.getByLabelText("kind"), { target: { value: "important" } });
+  expect(screen.getByTestId("notice-warning")).toHaveTextContent("only for account, security or policy notices, never offers");
+  fireEvent.change(screen.getByLabelText(/why this notice is needed/), { target: { value: "short" } });
+  expect(screen.getByText("at least 15 characters")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/why this notice is needed/), { target: { value: "Privacy policy changes on 1 January" } });
+  fireEvent.change(screen.getByLabelText("campaign name"), { target: { value: "Policy" } });
+  fireEvent.click(screen.getByRole("button", { name: "save draft" }));
+  await waitFor(() => expect(emailCampaignsApi.create).toHaveBeenCalled());
+  expect(emailCampaignsApi.create.mock.calls[0][0]).toMatchObject({ kind: "important", noticeReason: "Privacy policy changes on 1 January" });
+});
+
+test("important notice: send needs the typed confirm, which goes to the server", async () => {
+  const c = camp({ kind: "important", noticeReason: "Privacy policy changes on 1 January" });
+  emailCampaignsApi.action.mockResolvedValue({ ...c, status: "preparing" });
+  await openAs(["email.send", "email.notice"], c);
+  await waitFor(() => expect(within(screen.getByTestId("live-count")).getByText(/about 7 e-mails/)).toBeInTheDocument(), { timeout: 2000 });
+  fireEvent.click(screen.getByRole("button", { name: "send now" }));
+  const dialog = await screen.findByRole("dialog");
+  const go = within(dialog).getByRole("button", { name: "send it" });
+  expect(go).toBeDisabled();
+  fireEvent.change(within(dialog).getByLabelText(/to confirm/), { target: { value: "send to unsubscribed" } });
+  fireEvent.click(go);
+  await waitFor(() => expect(emailCampaignsApi.action).toHaveBeenCalledWith("e1", "send", { scheduleAt: null, confirm: "send to unsubscribed" }));
+  expect(confirmDialog).not.toHaveBeenCalled();
+});
+
+test("important notice: a short saved reason blocks send, in plain words", async () => {
+  await openAs(["email.send", "email.notice"], camp({ kind: "important", noticeReason: "too short" }));
+  await waitFor(() => expect(screen.getByTestId("send-blocked")).toHaveTextContent("at least 15 characters"));
+  expect(screen.getByRole("button", { name: "send now" })).toBeDisabled();
+});
+
+test("pasted e-mails that aren't accounts: the count, the consent tick; news blocked until ticked", async () => {
+  emailCampaignsApi.count.mockResolvedValue({ ...COUNT, mode: "emails", total: 3, withEmail: 3, sendable: 3, unsubscribed: 0, nonAccounts: 2 });
+  const c = camp({ audience: { mode: "emails", filters: {}, userIds: [], emails: ["a@x.com", "b@x.com", "c@x.com"] } });
+  await openAs(["email.send"], c);
+  const box = await screen.findByTestId("non-accounts", {}, { timeout: 2000 });
+  expect(box).toHaveTextContent("2 of these addresses aren't tdc accounts.");
+  expect(screen.getByTestId("send-blocked")).toHaveTextContent('tick "these people agreed to get e-mails from tdc"');
+  expect(screen.getByRole("button", { name: "send now" })).toBeDisabled();
+  emailCampaignsApi.update.mockResolvedValue({ ...c, consentConfirmed: true });
+  fireEvent.click(within(box).getByLabelText("these people agreed to get e-mails from tdc"));
+  fireEvent.click(screen.getByRole("button", { name: "save changes" }));
+  await waitFor(() => expect(emailCampaignsApi.update).toHaveBeenCalledWith("e1", expect.objectContaining({ consentConfirmed: true })));
 });
