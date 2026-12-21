@@ -74,7 +74,7 @@ const MENU = [
   ["student app", ["jobs & internships", "scholarships", "admissions", "events", "event reviews", "event disputes", "open refunds", "travel", "AI travel plans", "rewards"]], // feat/admissions; Event Creator 3b: disputes, open refunds
   ["brands", ["brand approvals", "offers", "loyalty programs", "loyalty exceptions", "surprise boxes", "brand revenue", "store connections"]], // feat/store-connect
   ["employers", ["company verifications", "hiring overview", "hiring funnel", "hire disputes", "ratings reports", "job reports", "first hire free", "hiring plans"]],
-  ["engagement", ["daily drops", "push test"]],
+  ["engagement", ["daily drops", "push test", "e-mail campaigns"]], // e-mail campaigns: feat/email-campaigns (no flag)
   ["crew", ["crew inbox", "crew partners", "crew campaigns", "crew credentials"]],
   // Phase A (owner): safety has its own group. This mock has no /api/admin/me/access (an older server): every page an
   // admin had before, so not the super admins' team & access page

@@ -75,6 +75,7 @@ export const ADMIN_MENU = [
       ["engagement_drops", "daily drops", "spark", "yellow"],
       ["engagement_test_push", "push test", "bell", "coral"],
       ["push_campaigns", "push campaigns", "send", "orange"], // push targeting phase 2: only with pushTargeting (AdminDashboard.js)
+      ["email_campaigns", "e-mail campaigns", "mail", "blue"], // feat/email-campaigns (email.send; no flag)
     ],
   },
   {

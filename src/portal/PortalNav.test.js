@@ -28,7 +28,7 @@ test("the menu: groups in order, names, no duplicates", () => {
     ["jobs & internships", "scholarships", "admissions", "events", "event reviews", "event disputes", "open refunds", "travel", "AI travel plans", "rewards"], // feat/admissions; Event Creator (+ 3b disputes, open refunds)
     ["brand approvals", "offers", "loyalty programs", "loyalty exceptions", "surprise boxes", "brand revenue", "store connections"], // feat/store-connect
     ["company verifications", "hiring overview", "hiring funnel", "hire disputes", "ratings reports", "job reports", "first hire free", "hiring plans"],
-    ["daily drops", "push test", "push campaigns"], // push targeting phase 2 (shown only with pushTargeting)
+    ["daily drops", "push test", "push campaigns", "e-mail campaigns"], // push targeting phase 2 (shown only with pushTargeting)
     ["crew inbox", "crew partners", "crew campaigns", "crew credentials"],
     ["safety reports", "suspended accounts"], // feat/account-suspension; fix/health-portal: "safety reports"
     ["features", "team & access"],
