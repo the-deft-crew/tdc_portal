@@ -46,7 +46,9 @@ http.createServer((q, s) => {
   const k = `${q.method} ${q.url.split("?")[0]}`;
   calls.push(k);
   if (/^GET \/api\/(career|analytics)\/admin/.test(k) && !flagOn) { s.writeHead(404, h); return s.end(JSON.stringify({ success: false, error: { code: "OFF" } })); }
-  const rt = routesNow(k, q);
+  // feat/admin-paging: the user lists answer like the server (pages, /ids)
+  const um = q.method === "GET" && q.url.match(/^\/api\/admin\/users\/(student|brand|employee|traveler)(\/ids)?(?:\?|$)/);
+  const rt = um ? require("./pagedUsers").usersAnswer(q.url, routesNow(`GET /api/admin/users/${um[1]}`, q) || []) : routesNow(k, q);
   if (rt === 404) { s.writeHead(404, h); return s.end(JSON.stringify({ success: false, error: { code: "NOT_FOUND" } })); }
   s.writeHead(200, h);
   const b = rt;

@@ -26,7 +26,8 @@ const STUDENTS = [student(1, "Verified"), student(2, "Verified"), student(3, "Pe
 function handle(method, url) {
   const p = url.split("?")[0];
   if (method !== "GET") return { success: true };
-  if (p === "/api/admin/users/student") return STUDENTS;
+  // feat/admin-paging: the list answers like the server (pages, /ids)
+  if (/^\/api\/admin\/users\/student(\/ids)?$/.test(p)) return require("./pagedUsers").usersAnswer(url, STUDENTS);
   if (p === "/api/brand-approval") return { success: true, stats: { pending: 3, approved: 10, rejected: 1, total: 14 }, brands: [] };
   const verification = (id, companyName) => ({ id, companyName, status: "pending", registrationType: "ntn", ntnOrSecp: "1234567", businessEmailDomain: "example.com", website: "example.com", submittedAt: new Date().toISOString(), hints: { signInEmailMatchesDomain: true, websiteMatchesDomain: true }, duplicateOf: [], reason: "", employer: { id: `e-${id}`, name: "Omar", email: "omar@example.com", accountStatus: "Not Verified" } });
   if (p === "/api/career/admin/verifications" || p === "/api/career/admin/company-verifications") return ok([verification("v1", "Bright Labs"), verification("v2", "Hire Co")]);

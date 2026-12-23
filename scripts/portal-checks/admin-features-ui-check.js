@@ -71,8 +71,9 @@ function handle(method, url, body) {
   const [p, qs] = url.split("?");
   let m;
   if (method === "GET" && p === "/api/app/flags/me") return {};
-  if (method === "GET" && p === "/api/admin/users/student") return students;
-  if (method === "GET" && p === "/api/admin/users/brand") return [BRAND];
+  // feat/admin-paging: the lists answer like the server (pages, /ids)
+  if (method === "GET" && /^\/api\/admin\/users\/student(\/ids)?$/.test(p)) return require("./pagedUsers").usersAnswer(url, students);
+  if (method === "GET" && /^\/api\/admin\/users\/brand(\/ids)?$/.test(p)) return require("./pagedUsers").usersAnswer(url, [BRAND]);
   if (method === "GET" && (m = p.match(/^\/api\/admin\/users\/details\/(\w+)$/))) return users.get(m[1]) || null;
   if (method === "GET" && p === "/api/admin/features/flags") return ok(FLAGS.map((f) => ({ ...f, killed: !!killed[f.flag], railway: railway[f.flag] ? `${railway[f.flag].size} id` : "not set, using off", railwayIdCount: railway[f.flag]?.size || 0, adminAccessCount: forcedOn(f.flag), forcedOffCount: forcedOff(f.flag),
     studentDefaultable: true, studentDefault: { enabled: roleDefault("student", f.flag), ...(defaultMeta[`student:${f.flag}`] || { reason: null, setAt: null, setBy: null }) }, defaults: defaultsOf(f.flag) })));
