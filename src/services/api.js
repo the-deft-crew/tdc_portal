@@ -35,6 +35,8 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (res) => res,
   (err) => {
+    // feat/admin-paging: a malformed id (server 400 INVALID_ID, e.g. an old link) is "not found" for every screen
+    if (err.response?.status === 400 && err.response.data?.code === 'INVALID_ID') err.response.status = 404;
     if (err.response?.status === 401) {
       // Phase A: an admin session that ended (12 hours idle, signed out elsewhere): the sign-in page says why
       if (/^ADMIN_SESSION_/.test(err.response?.data?.code || "")) { try { sessionStorage.setItem('tdc.signoutReason', err.response.data.message || ""); } catch { /* private mode */ } }

@@ -28,7 +28,10 @@ const routes = {
 http.createServer((q, s) => {
   const h = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization,content-type,accept", "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS", "content-type": "application/json" };
   if (q.method === "OPTIONS") { s.writeHead(204, h); return s.end(); }
-  const body = routes[`${q.method} ${q.url.split("?")[0]}`];
+  // feat/admin-paging: the lists answer like the server (pages, /ids)
+  const role = (q.url.match(/^\/api\/admin\/users\/(student|brand)(?:\/ids)?(?:\?|$)/) || [])[1];
+  const paged = q.method === "GET" && role ? require("./pagedUsers").usersAnswer(q.url, role === "brand" ? brands : students) : undefined;
+  const body = paged !== undefined ? paged : routes[`${q.method} ${q.url.split("?")[0]}`];
   s.writeHead(200, h);
   s.end(JSON.stringify(body !== undefined ? body : (q.method === "GET" ? [] : { success: true })));
 }).listen(API);
@@ -85,7 +88,7 @@ const AXE = fs.readFileSync(require.resolve("axe-core/axe.min.js", { paths: [pat
   check("copy ids", await click(/^copy ids$/i));
   await sleep(500);
   const copied = await pg.evaluate(`window.__copied`);
-  check("copied text is ids:<SZABIST students, list order>", copied === `ids:${students[0]._id},${students[2]._id}`, copied);
+  check("copied text is ids:<SZABIST students, in the order shown (by name)>", copied === `ids:${students[2]._id},${students[0]._id}`, copied);
 
   // back to all universities: the selection stays, and a row checkbox adds one more without opening the profile
   await pg.evaluate(`(() => { const sel = document.getElementById("aul-university"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(sel, "all"); sel.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
@@ -102,7 +105,7 @@ const AXE = fs.readFileSync(require.resolve("axe-core/axe.min.js", { paths: [pat
   await click(/^copy ids$/i);
   await sleep(500);
   const shown = await pg.evaluate(`document.querySelector('input[aria-label="selected ids"]')?.value || null`);
-  check("no clipboard: the ids are shown to copy by hand", shown === `ids:${students[0]._id},${students[2]._id},${students[3]._id}`, shown);
+  check("no clipboard: the ids are shown to copy by hand", shown === `ids:${students[2]._id},${students[0]._id},${students[3]._id}`, shown);
 
   // axe on the page with rows selected
   await pg.evaluate(AXE + "; true");

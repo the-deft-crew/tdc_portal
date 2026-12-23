@@ -1,8 +1,10 @@
 // AdminUserList.js: all students / brands / employers / travelers (design/portal/AdStudents, AdBrands, AdEmployers, AdTravelers),
 // quick view, brand offer QR codes and redemptions.
+// feat/admin-paging: the list is paged on the server (GET /api/admin/users/:role?page=…, 50 per page): search,
+// filters, sort, the stat cards and the filter dropdowns come from the server; "select all filtered" asks for the ids;
+// Export downloads the server's CSV (every matching row). Same Pager, loading / empty / error states as Universities.
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { downloadBrandLogoReport } from "../services/brandLogoReport";
-import * as XLSX from "xlsx";
 import { useNavigate } from "react-router-dom";
 import QRCode from "qrcode";
 import Ico from "../portal/Ico";
@@ -14,8 +16,8 @@ import "./styles/AdminUserList.css";
 import { redemptionPlace } from "../portal/storeBadge";
 import { API_ORIGIN } from "../config/api";
 import trialApi from "../services/trialApi";
-import { loadUniversities } from "../services/universitiesApi";
-import { formatIds, universityOptions, matchesUniversity, directoryUniversityResolver, cityOptions, matchesCity, copyText } from "../portal/idSelection";
+import { formatIds, copyText } from "../portal/idSelection";
+import { ErrorNote, Pager, PER_PAGE, plainError as loadErrorText } from "./universitiesUi";
 import PartnerPortalAccess from "../portal/PartnerPortalAccess";
 import { useAdminCan } from "../portal/adminAccess";
 
@@ -33,22 +35,23 @@ const APP_TONE = { pending: "orange", reviewed: "blue", shortlisted: "green", in
 
 // heading: the page title (default "all students" etc.); initialStatus: "pending" opens on the accounts waiting for approval
 export default function AdminUserList({ role, title, heading = "", initialStatus = "all" }) {
-  const [users, setUsers] = useState([]);
-  const [directory, setDirectory] = useState([]);
-  useEffect(() => {
-    if (role !== "student") return;
-    let active = true;
-    loadUniversities().then((list) => { if (active) setDirectory(list.filter((entry) => entry.id)); });
-    return () => { active = false; };
-  }, [role]);
-  const resolveUniversity = useMemo(() => directoryUniversityResolver(directory), [directory]);
-  const studentRows = useMemo(() => role === "student" ? users.map(resolveUniversity) : users, [role, users, resolveUniversity]);
+  // one page from the server: { items, total, page, pageSize, pages, stats, facets }
+  const [pageData, setPageData] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const users = useMemo(() => pageData?.items || [], [pageData]);
+  // every row seen (pages, "select all filtered"): selections on other pages keep their name / status
+  const knownRows = useRef(new Map());
+  const reqSeq = useRef(0);
   // employers: is their company verified for First Hire Free? (null when that pilot isn't set up)
   const [companyStatus, setCompanyStatus] = useState(null);
   useEffect(() => { if (role === "employee") trialApi.companyStatus().then(setCompanyStatus); }, [role]);
   const [exportingLogos, setExportingLogos] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => { const t = setTimeout(() => setDebouncedSearch(searchTerm.trim()), 300); return () => clearTimeout(t); }, [searchTerm]);
+  // the filter set whose every row was selected with "select all filtered" (its query string)
+  const [allSelectedFor, setAllSelectedFor] = useState(null);
   const [filterStatus, setFilterStatus] = useState(initialStatus);
   const [filterReferral, setFilterReferral] = useState("all");
   const [filterUniversity, setFilterUniversity] = useState("all");
@@ -86,7 +89,6 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
 
   // Pagination states
   const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage] = useState(30);
 
   // QR Code states
   const [showQRModal, setShowQRModal] = useState(false);
@@ -137,16 +139,35 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
   });
 
   useEffect(() => {
-    fetchUsers();
     setSelectedIds(new Set());
+    setAllSelectedFor(null);
+    knownRows.current = new Map();
+    setPageData(null);
     setFilterUniversity("all");
     setCopyFallback("");
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when role changes, as before
   }, [role]);
+
+  // the server's query for the current filters (no page): also the key of "select all filtered"
+  const filterQuery = useMemo(() => {
+    const p = new URLSearchParams();
+    if (debouncedSearch) p.set("q", debouncedSearch);
+    if (filterStatus !== "all") p.set("status", filterStatus);
+    if (filterReferral !== "all") p.set("referral", filterReferral);
+    if (role === "student" && filterUniversity !== "all") p.set("university", filterUniversity);
+    if (role === "student" && filterCity !== "all") p.set("city", filterCity);
+    p.set("sort", sortField);
+    p.set("dir", sortDirection);
+    return p.toString();
+  }, [role, debouncedSearch, filterStatus, filterReferral, filterUniversity, filterCity, sortField, sortDirection]);
+
+  useEffect(() => {
+    fetchUsers(currentPage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchUsers reads these
+  }, [role, filterQuery, currentPage]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, filterStatus, filterReferral, filterUniversity, filterCity, sortField, sortDirection]);
+  }, [debouncedSearch, filterStatus, filterReferral, filterUniversity, filterCity, sortField, sortDirection]);
 
   useEffect(() => {
     if (showModal && modalBodyRef.current) {
@@ -159,32 +180,49 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
     }
   }, [showModal]);
 
-  const fetchUsers = async () => {
+  const noun = role === "employee" ? "employer" : role;
+  // one page; a newer request wins (fast typing, quick page clicks)
+  const fetchUsers = async (pageNo = currentPage) => {
+    const seq = ++reqSeq.current;
     setLoading(true);
+    setLoadError("");
     try {
-      const res = await fetch(
-        `${API_ORIGIN}/api/admin/users/${role}`,
-        { headers: getAuthHeaders() }
-      );
-      const data = await res.json();
-      setUsers(Array.isArray(data) ? data : []);
+      const res = await fetch(`${API_ORIGIN}/api/admin/users/${role}?${filterQuery}&page=${pageNo}&pageSize=${PER_PAGE}`, { headers: getAuthHeaders() });
+      const data = await res.json().catch(() => null);
+      if (seq !== reqSeq.current) return;
+      if (!res.ok || !data || !Array.isArray(data.items)) throw Object.assign(new Error((data && (data.message || data.error)) || ""), { status: res.status });
+      data.items.forEach((u) => knownRows.current.set(u._id, u));
+      setPageData(data);
+      if (data.page !== pageNo) setCurrentPage(data.page);
     } catch (err) {
-      console.error("Error fetching users:", err);
+      if (seq === reqSeq.current) setLoadError(loadErrorText(err, `the ${noun} list`));
     } finally {
-      setTimeout(() => setLoading(false), 500);
+      if (seq === reqSeq.current) setLoading(false);
+    }
+  };
+
+  // every row of the current filters, 100 at a time (the brands' logo report)
+  const fetchAllFiltered = async () => {
+    const all = [];
+    for (let p = 1; ; p++) {
+      const res = await fetch(`${API_ORIGIN}/api/admin/users/${role}?${filterQuery}&page=${p}&pageSize=100`, { headers: getAuthHeaders() });
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data.items)) throw new Error("could not load the list");
+      all.push(...data.items);
+      if (p >= data.pages) return all;
     }
   };
 
   const refreshUsers = async () => {
     setRefreshing(true);
-    await fetchUsers();
+    await fetchUsers(currentPage);
     setTimeout(() => setRefreshing(false), 500);
   };
 
   const exportBrandLogos = async () => {
     setExportingLogos(true);
     try {
-      await downloadBrandLogoReport("all-brands-with-logos.xlsx", "All Brands", filteredAndSortedUsers);
+      await downloadBrandLogoReport("all-brands-with-logos.xlsx", "All Brands", await fetchAllFiltered());
     } catch {
       toast("Could not export brands", "bad");
     } finally {
@@ -192,31 +230,27 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
     }
   };
 
-  const downloadExcel = () => {
-    const dataToExport = users.map((user) => ({
-      'Full Name': user.name,
-      'Email': user.email,
-      'Phone': user.phone || 'N/A',
-      'Role': user.role,
-      'Status': user.status,
-      'Brand/Company': user.brandName || user.companyName || 'N/A',
-      'University': (user.university?.name || user.universityName || 'N/A'),
-      'Roll No': user.rollNo || 'N/A',
-      'Referral Code': user.referralCode || 'N/A',
-      'Referral Count': user.referralCount || 0,
-      'Referred By': user.referredBy?.name || 'None',
-      'Is VIP': user.isVip ? 'Yes' : 'No',
-      'Is Alumni': user.isAlumni ? 'Yes' : 'No',
-      'Card Status': user.cardStatus || 'None',
-      'Payment Status': user.paymentStatus || 'None',
-      'Joined Date': new Date(user.createdAt).toLocaleDateString(),
-      'Has Logo': user.logo ? 'Yes' : 'No',
-    }));
-
-    const worksheet = XLSX.utils.json_to_sheet(dataToExport);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Users");
-    XLSX.writeFile(workbook, `${role}_report_${Date.now()}.xlsx`);
+  // the server's CSV of every row the filters match (streamed there; the page list isn't used)
+  const [exporting, setExporting] = useState(false);
+  const downloadExcel = async () => {
+    setExporting(true);
+    try {
+      const res = await fetch(`${API_ORIGIN}/api/admin/users/${role}/export.csv?${filterQuery}`, { headers: { Authorization: getAuthHeaders().Authorization } });
+      if (!res.ok) throw new Error(res.status === 403 ? "you don't have access to exports." : "the export didn't finish. try again.");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${role}_report_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      toast(e.message || "the export didn't finish. try again.", "bad");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const toggleVerification = async (id, e) => {
@@ -521,61 +555,10 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
 
   const goToPage = (page) => {
     setCurrentPage(page);
-    if (tableContainerRef.current) {
-      tableContainerRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    tableContainerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
 
-  const goToFirstPage = () => goToPage(1);
-  const goToLastPage = () => goToPage(totalPages);
-  const goToNextPage = () => {
-    if (currentPage < totalPages) goToPage(currentPage + 1);
-  };
-  const goToPrevPage = () => {
-    if (currentPage > 1) goToPage(currentPage - 1);
-  };
-
-  const filteredAndSortedUsers = studentRows
-    .filter((user) => {
-      const matchesSearch =
-        user.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        user.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        user.referralCode?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        user.brandName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        user.companyName?.toLowerCase().includes(searchTerm.toLowerCase());
-
-      const matchesStatus = filterStatus === "all" ||
-        (filterStatus === "verified" && user.status === "Verified") ||
-        (filterStatus === "pending" && user.status !== "Verified");
-
-      const matchesReferral = filterReferral === "all" ||
-        (filterReferral === "high" && (user.referralCount || 0) >= 10) ||
-        (filterReferral === "medium" && (user.referralCount || 0) >= 5 && (user.referralCount || 0) < 10) ||
-        (filterReferral === "low" && (user.referralCount || 0) > 0 && (user.referralCount || 0) < 5) ||
-        (filterReferral === "none" && (user.referralCount || 0) === 0);
-
-      const matchesUni = role !== "student" || matchesUniversity(user, filterUniversity);
-
-      return matchesSearch && matchesStatus && matchesReferral && matchesUni && (role !== "student" || matchesCity(user, filterCity));
-    })
-    .sort((a, b) => {
-      let aVal = a[sortField] || '';
-      let bVal = b[sortField] || '';
-
-      if (sortField === 'referralCount') {
-        aVal = a.referralCount || 0;
-        bVal = b.referralCount || 0;
-      }
-
-      if (typeof aVal === 'string') {
-        aVal = aVal.toLowerCase();
-        bVal = bVal.toLowerCase();
-      }
-
-      if (aVal < bVal) return sortDirection === "asc" ? -1 : 1;
-      if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
-      return 0;
-    });
+  const total = pageData?.total ?? 0;
 
   // selection for "copy ids"
   const toggleSelected = (id) => setSelectedIds((prev) => {
@@ -588,8 +571,9 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
     list.forEach((u) => (on ? next.add(u._id) : next.delete(u._id)));
     return next;
   });
+  const selectedRows = [...selectedIds].map((id) => knownRows.current.get(id)).filter(Boolean);
   const pendingSelection = role === "student" && can("students.verify")
-    ? filteredAndSortedUsers.filter((u) => selectedIds.has(u._id) && u.status !== "Verified" && (!u.accountStatus || u.accountStatus === "active"))
+    ? selectedRows.filter((u) => u.status !== "Verified" && (!u.accountStatus || u.accountStatus === "active"))
     : [];
 
   const verifySelection = async () => {
@@ -620,22 +604,46 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
     } catch (error) {
       toast(`${fmtCount(processed)} results received. ${error.message} Refresh before retrying.`, "bad");
     } finally {
-      await fetchUsers();
+      await fetchUsers(currentPage);
       setBulkVerifying(false);
     }
   };
 
-  const allFilteredSelected = filteredAndSortedUsers.length > 0 && filteredAndSortedUsers.every((u) => selectedIds.has(u._id));
+  const allFilteredSelected = total > 0 && allSelectedFor === filterQuery;
+  // "select all filtered": every matching account from the server (not just this page)
+  const [selectingAll, setSelectingAll] = useState(false);
+  const toggleAllFiltered = async () => {
+    if (allFilteredSelected) {
+      const ids = [...knownRows.current.values()].filter((u) => u._allFor === filterQuery).map((u) => u._id);
+      selectMany(ids.map((_id) => ({ _id })), false);
+      setAllSelectedFor(null);
+      return;
+    }
+    setSelectingAll(true);
+    try {
+      const res = await fetch(`${API_ORIGIN}/api/admin/users/${role}/ids?${filterQuery}`, { headers: getAuthHeaders() });
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data.ids)) throw new Error("could not select every row");
+      data.ids.forEach((u) => knownRows.current.set(u._id, { ...(knownRows.current.get(u._id) || {}), ...u, _allFor: filterQuery }));
+      selectMany(data.ids, true);
+      setAllSelectedFor(filterQuery);
+      if (data.capped) toast(`the first ${fmtCount(data.total)} were selected (the most at once)`);
+    } catch (e) {
+      toast(e.message, "bad");
+    } finally {
+      setSelectingAll(false);
+    }
+  };
   const copySelectedIds = async () => {
     // keep the list's order, so the copied ids read like the table
-    const order = users.map((u) => u._id).filter((id) => selectedIds.has(id));
+    const order = [...selectedIds];
     const text = formatIds(order);
     const ok = await copyText(text);
     if (ok) { setCopyFallback(""); toast(`copied ${order.length} id${order.length === 1 ? "" : "s"}`); }
     else { setCopyFallback(text); toast("could not copy automatically: select the text below and copy it"); }
   };
-  const uniOptions = role === "student" ? universityOptions(studentRows, directory) : [];
-  const cities = role === "student" ? cityOptions(users) : [];
+  const uniOptions = role === "student" ? pageData?.facets?.universities || [] : [];
+  const cities = role === "student" ? pageData?.facets?.cities || [] : [];
   const clearFilters = () => {
     setSearchTerm("");
     setFilterStatus(initialStatus);
@@ -646,39 +654,21 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
     setCurrentPage(1);
   };
 
-  const indexOfLastItem = currentPage * itemsPerPage;
-  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-  const currentUsers = filteredAndSortedUsers.slice(indexOfFirstItem, indexOfLastItem);
-  const totalPages = Math.ceil(filteredAndSortedUsers.length / itemsPerPage);
+  const currentUsers = users;
 
-  const getPageNumbers = () => {
-    const pageNumbers = [];
-    const maxPagesToShow = isMobile ? 3 : 5;
-    let startPage = Math.max(1, currentPage - Math.floor(maxPagesToShow / 2));
-    let endPage = Math.min(totalPages, startPage + maxPagesToShow - 1);
+  const stats = pageData?.stats || { total: 0, verified: 0, pending: 0, vip: 0, totalReferrals: 0, topReferrers: 0, withLogo: 0 };
 
-    if (endPage - startPage + 1 < maxPagesToShow) {
-      startPage = Math.max(1, endPage - maxPagesToShow + 1);
-    }
-
-    for (let i = startPage; i <= endPage; i++) {
-      pageNumbers.push(i);
-    }
-    return pageNumbers;
-  };
-
-  const stats = {
-    total: users.length,
-    verified: users.filter(u => u.status === "Verified").length,
-    pending: users.filter(u => u.status !== "Verified").length,
-    vip: users.filter(u => u.isVip).length,
-    totalReferrals: users.reduce((sum, u) => sum + (u.referralCount || 0), 0),
-    topReferrers: users.filter(u => (u.referralCount || 0) >= 10).length,
-    withLogo: users.filter(u => u.logo).length,
-  };
-
-  if (loading) {
+  // the first load: the page spinner; later loads keep the list on screen (dimmed) while the next page comes
+  if (!pageData && loading) {
     return <div className="tdcp k-page"><PageLoading label={`Loading ${role} records...`} /></div>;
+  }
+  if (!pageData && loadError) {
+    return (
+      <div className="tdcp k-page" data-screen={`users-${role}`}>
+        <PageHeader title={heading || BOARD[role]?.title || title} />
+        <EmptyState icon="users" tone="sand" title={`couldn't load the ${noun} list`} text={loadError} action={<Button variant="secondary" onClick={() => fetchUsers(currentPage)}>try again</Button>} />
+      </div>
+    );
   }
 
   const offerType = (o, long) => (o.isOnline && o.isInStore ? <Pill tone="purple">Online & In-Store</Pill>
@@ -707,11 +697,11 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
     <div className="tdcp k-page aul" ref={pageWrapperRef} data-screen={`users-${role}`}>
       <PageHeader
         title={heading || BOARD[role]?.title || title}
-        sub={BOARD[role] ? BOARD[role].sub(loading ? null : users.length) : `all ${role} accounts.`}
+        sub={BOARD[role] ? BOARD[role].sub(pageData ? stats.total : null) : `all ${role} accounts.`}
         actions={<>
           <Button variant="secondary" icon="refresh" onClick={refreshUsers} loading={refreshing}>Refresh</Button>
-          {role === "brand" && can("data.export") && <Button variant="secondary" icon="download" onClick={exportBrandLogos} loading={exportingLogos} disabled={loading || !filteredAndSortedUsers.length}>Export with logos</Button>}
-          {can("data.export") && <Button icon="download" onClick={downloadExcel} disabled={users.length === 0}>Export</Button>}
+          {role === "brand" && can("data.export") && <Button variant="secondary" icon="download" onClick={exportBrandLogos} loading={exportingLogos} disabled={!total}>Export with logos</Button>}
+          {can("data.export") && <Button icon="download" onClick={downloadExcel} loading={exporting} disabled={!total}>Export</Button>}
         </>}
       />
 
@@ -735,7 +725,7 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
         <div className="aul-filter-heading">
           <div>
             <h2>Filter {role === "employee" ? "employers" : `${role}s`}</h2>
-            {!loading && <p aria-live="polite">{fmtCount(filteredAndSortedUsers.length)} of {fmtCount(users.length)} accounts</p>}
+            <p aria-live="polite">{loading ? "loading…" : `${fmtCount(total)} of ${fmtCount(stats.total)} accounts`}</p>
           </div>
           <Button size="sm" variant="secondary" onClick={clearFilters} disabled={!searchTerm && filterStatus === initialStatus && filterReferral === "all" && filterUniversity === "all" && filterCity === "all" && !activeStatFilter}>Clear filters</Button>
         </div>
@@ -796,10 +786,10 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
       {/* copy ids: pick rows (or every row the filters show) and copy them as "ids:id1,id2,..." */}
       <div className="k-toolbar aul-select-bar" role="region" aria-label="selected rows">
         <span aria-live="polite">{selectedIds.size} selected</span>
-        <Button size="sm" variant="secondary" onClick={() => selectMany(filteredAndSortedUsers, !allFilteredSelected)} disabled={filteredAndSortedUsers.length === 0}>
-          {allFilteredSelected ? `Unselect all filtered (${filteredAndSortedUsers.length})` : `Select all filtered (${filteredAndSortedUsers.length})`}
+        <Button size="sm" variant="secondary" onClick={toggleAllFiltered} loading={selectingAll} disabled={total === 0}>
+          {allFilteredSelected ? `Unselect all filtered (${fmtCount(total)})` : `Select all filtered (${fmtCount(total)})`}
         </Button>
-        <Button size="sm" variant="secondary" onClick={() => { setSelectedIds(new Set()); setCopyFallback(""); }} disabled={selectedIds.size === 0}>Clear</Button>
+        <Button size="sm" variant="secondary" onClick={() => { setSelectedIds(new Set()); setAllSelectedFor(null); setCopyFallback(""); }} disabled={selectedIds.size === 0}>Clear</Button>
         <Button size="sm" icon="copy" onClick={copySelectedIds} disabled={selectedIds.size === 0}>Copy ids</Button>
         {role === "student" && can("students.verify") && <Button size="sm" icon="check" loading={bulkVerifying} disabled={!pendingSelection.length || !!togglingId || loading} onClick={verifySelection}>
           Verify selected{pendingSelection.length ? ` (${fmtCount(pendingSelection.length)})` : ""}
@@ -813,14 +803,16 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
       {bulkOpen && (
         <FeatureBulkDialog
           role={role}
-          ids={users.map((u) => u._id).filter((id) => selectedIds.has(id))}
-          nameOf={(id) => { const u = users.find((x) => x._id === id); return u ? u.brandName || u.companyName || u.name || id : id; }}
+          ids={[...selectedIds]}
+          nameOf={(id) => { const u = knownRows.current.get(id); return u ? u.brandName || u.companyName || u.name || id : id; }}
           onClose={() => setBulkOpen(false)}
         />
       )}
 
       {/* table */}
-      <div className="k-table-card" ref={tableContainerRef}>
+      {loadError && pageData && <ErrorNote text={loadError} onRetry={() => fetchUsers(currentPage)} />}
+      {pageData && <Pager label={`${noun}s`} where="top" live page={pageData.page} pages={pageData.pages} total={pageData.total} limit={pageData.pageSize || PER_PAGE} onPage={goToPage} narrow={isMobile} />}
+      <div className="k-table-card" ref={tableContainerRef} aria-busy={loading || undefined} style={loading ? { opacity: 0.55, transition: "opacity .15s" } : undefined}>
         <div className="k-table-scroll" role="region" aria-label="Account directory" tabIndex={0}>
           <table className="k-table aul-directory-table" style={{ minWidth: role === "student" ? 875 : 760 }}>
             <colgroup>
@@ -956,26 +948,14 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
             )}
           </table>
         </div>
-        {currentUsers.length === 0 && (
-          <EmptyState icon="users" tone="sand" title="No users found" text={searchTerm ? "Try adjusting your search" : `No ${role} users registered yet`} />
+        {currentUsers.length === 0 && !loading && !loadError && (
+          stats.total
+            ? <EmptyState icon="search" tone="sand" title="no account matches" text="try another search or clear the filters." action={<Button variant="secondary" onClick={clearFilters}>clear filters</Button>} />
+            : <EmptyState icon="users" tone="sand" title="No users found" text={`No ${role} users registered yet`} />
         )}
 
         {/* pagination */}
-        {filteredAndSortedUsers.length > itemsPerPage && (
-          <div className="k-pager">
-            <span>Showing {indexOfFirstItem + 1} - {Math.min(indexOfLastItem, filteredAndSortedUsers.length)} of {filteredAndSortedUsers.length}</span>
-            <div className="k-pager-btns">
-              <button type="button" className="k-page-btn" onClick={goToFirstPage} disabled={currentPage === 1} title="First Page" aria-label="First Page"><Ico kind="chevronLeft" tone="plain" size={14} /><Ico kind="chevronLeft" tone="plain" size={14} /></button>
-              <button type="button" className="k-page-btn" onClick={goToPrevPage} disabled={currentPage === 1} title="Previous Page" aria-label="Previous Page"><Ico kind="chevronLeft" tone="plain" size={16} /></button>
-              {getPageNumbers().map((page) => (
-                <button type="button" key={page} className="k-page-btn" onClick={() => goToPage(page)} aria-current={page === currentPage ? "page" : undefined}>{page}</button>
-              ))}
-              <button type="button" className="k-page-btn" onClick={goToNextPage} disabled={currentPage === totalPages} title="Next Page" aria-label="Next Page"><Ico kind="chevronRight" tone="plain" size={16} /></button>
-              <button type="button" className="k-page-btn" onClick={goToLastPage} disabled={currentPage === totalPages} title="Last Page" aria-label="Last Page"><Ico kind="chevronRight" tone="plain" size={14} /><Ico kind="chevronRight" tone="plain" size={14} /></button>
-            </div>
-            {!isMobile && <span>{itemsPerPage} per page</span>}
-          </div>
-        )}
+        {pageData && pageData.pages > 1 && <Pager label={`${noun}s`} where="bottom" page={pageData.page} pages={pageData.pages} total={pageData.total} limit={pageData.pageSize || PER_PAGE} onPage={goToPage} narrow={isMobile} />}
       </div>
 
       {/* user details */}
@@ -1310,8 +1290,10 @@ export default function AdminUserList({ role, title, heading = "", initialStatus
           userId={deleteId}
           onClose={() => setDeleteId(null)}
           onDeleted={() => {
-            setUsers((list) => list.filter((x) => x._id !== deleteId));
+            knownRows.current.delete(deleteId);
+            setSelectedIds((prev) => { const next = new Set(prev); next.delete(deleteId); return next; });
             setDeleteId(null);
+            fetchUsers(currentPage);
           }}
         />
       )}
